@@ -1,6 +1,6 @@
 # RiverRadar — Central European & Danube Basin Interactive Hydrological Map
 
-Interactive web application for visualizing real-time water levels and 1–7 day weather-coupled water level forecasts across **8 Central & Southeast European Danube Basin countries plus Kárpátalja / Zakarpattia Oblast (Ukraine) and the German Danube Basin (Bayern & Baden-Württemberg)** (**Germany-Danube, Austria, Slovakia, Hungary, Slovenia, Croatia, Serbia, Romania, Bulgaria, and Zakarpattia / UA**), covering **511 gauging stations** across **48 catchments** (324 major river/lake gauges and 187 smaller creeks, streams, canals, and reservoirs).
+Interactive web application for visualizing real-time water levels and 1–7 day weather-coupled water level forecasts (plus an indicative day-14 trend outlook) across **8 Central & Southeast European Danube Basin countries plus Kárpátalja / Zakarpattia Oblast (Ukraine) and the German Danube Basin (Bayern & Baden-Württemberg)** (**Germany-Danube, Austria, Slovakia, Hungary, Slovenia, Croatia, Serbia, Romania, Bulgaria, and Zakarpattia / UA**), covering **511 gauging stations** across **48 catchments** (324 major river/lake gauges and 187 smaller creeks, streams, canals, and reservoirs).
 
 Built with a **zero-dependency Python 3 standard-library backend** (`server.py`) and a **vanilla HTML5 / CSS3 / JavaScript + Leaflet frontend** with 100% free, open-source topographic basemaps and a modular per-country file architecture.
 
@@ -14,10 +14,10 @@ Built with a **zero-dependency Python 3 standard-library backend** (`server.py`)
   - Clean default map UX with rivers highlighted and permanent labels hidden by default, plus a 3-state **Station Labels** selector (*Off / Smart Zoom + Alerts with 2D collision avoidance / Show All*).
   - Dedicated toggle and filter for **smaller waters** (*small watercourses, creeks, main canals, reservoirs*) alongside major rivers and lakes.
 - **Instant Hover Tooltip Cards & Pinned Inspector**:
-  - Hovering over any river reach, lake, or station marker displays a floating localized hydrological card with official water level (`cm`), 24-hour change (`cm`), trend indicator (*Rising / Falling / Steady*), discharge (`m³/s`), water temperature (`°C`), flood threshold progress bar (`LKV` record low, alert levels `I.–III.`, `LNV` record high), catchment rainfall/temperature, and an embedded **7-day SVG sparkline hydrograph** with a shaded `± cm` uncertainty cone.
+  - Hovering over any river reach, lake, or station marker displays a floating localized hydrological card with official water level (`cm`), 24-hour change (`cm`), trend indicator (*Rising / Falling / Steady*), discharge (`m³/s`), water temperature (`°C`), flood threshold progress bar (`LKV` record low, alert levels `I.–III.`, `LNV` record high), catchment rainfall/temperature, and an embedded **7-day SVG sparkline hydrograph (plus a dashed day-14 outlook point)** with a shaded `± cm` uncertainty cone.
   - Clicking any reach, lake, or station pins its detailed card to the right-hand inspector sidebar.
 - **Real-Time 0–7 Day Forecast Timeline Slider & Weather Scenario Simulator**:
-  - Scrub seamlessly across **Today (day 0) to +7 days** or press **▶ Play** to animate wave propagation across all 511 reaches in real time.
+  - Scrub seamlessly across **Today (day 0) to +7 days**, plus a final **+14 day trend outlook** point (indicative: the model runs day-by-day to day 14 on Open-Meteo + GloFAS, with a wider uncertainty band and dashed/italic styling), or press **▶ Play** to animate wave propagation across all 511 reaches in real time.
   - Coupled hydrological forecasting combines official 6-day OVF predictions with **Open-Meteo** daily precipitation/evapotranspiration and **Copernicus GloFAS v4** (5 km grid) river discharge forecasts.
   - Interactive client-side weather scenarios: live baseline forecast, `+50 mm` intense catchment rainfall, `+120 mm` extreme cyclone/flood wave, and prolonged drought.
 - **100% Free & Open-Source Topographic Basemaps (No API Key Required)**:
@@ -71,7 +71,7 @@ Because official national hydrological portals serve ISO-8859-2 / UTF-8 HTML tab
 6. **ARSO Slovenia (`https://www.arso.gov.si/xml/vode/hidro_podatki_zadnji.xml`)**:
    - Live XML telemetry (water levels, discharges, water temperatures) across the Sava, Drava, Mura, Ljubljanica, Savinja, Krka, Kolpa, Soča, Alpine lakes (Bled, Bohinj, Cerknica), and karst streams.
 7. **Open-Meteo Weather & Copernicus GloFAS v4 Flood APIs**:
-   - Batched 8-day meteorological (`precipitation_sum`, `temperature_2m_max/min`, `et0_fao_evapotranspiration`, `wind_speed_10m_max`) and GloFAS v4 (`river_discharge`) forecasts across all 44 catchments.
+   - Batched 15-day (days 0–14) meteorological (`precipitation_sum`, `temperature_2m_max/min`, `et0_fao_evapotranspiration`, `wind_speed_10m_max`) and GloFAS v4 (`river_discharge`) forecasts across all 44 catchments.
 
 ---
 

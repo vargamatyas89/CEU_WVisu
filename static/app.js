@@ -145,8 +145,23 @@
   // Sync Native Range Slider Custom Properties (modern-web-guidance: slider)
   function syncSliderCSSVariables() {
     sliderEl.style.setProperty("--attr-min", sliderEl.min || "0");
-    sliderEl.style.setProperty("--attr-max", sliderEl.max || "7");
+    sliderEl.style.setProperty("--attr-max", sliderEl.max || "8");
     sliderEl.style.setProperty("--control-value", sliderEl.value);
+  }
+
+  // Timeline index → valós előrejelzési nap (0..7, majd a 14. napi tendencia-pont)
+  const DEFAULT_DAY_NUMBERS = [0, 1, 2, 3, 4, 5, 6, 7, 14];
+  function timelineLength() {
+    const tl = state.payload && state.payload.stations.length ? state.payload.stations[0].timeline : null;
+    return tl && tl.length ? tl.length : DEFAULT_DAY_NUMBERS.length;
+  }
+  function dayNumberForIdx(idx) {
+    const tl = state.payload && state.payload.stations.length ? state.payload.stations[0].timeline : null;
+    if (tl && tl[idx] && typeof tl[idx].day === "number") return tl[idx].day;
+    return DEFAULT_DAY_NUMBERS[idx] ?? idx;
+  }
+  function isOutlookIdx(idx) {
+    return dayNumberForIdx(idx) > 7;
   }
 
   // Format Localized Date String
@@ -188,11 +203,13 @@
     return { code: "normal", label: labels.normal || "Normal water level" };
   }
 
-  // Get Scenario-Adjusted Timeline Entry for a Station and Day Index (0..7)
+  // Get Scenario-Adjusted Timeline Entry for a Station and Timeline Index (0..7 + 14. napi kitekintés)
   function getStationDayData(station, dayIdx) {
     const base = station.timeline[dayIdx] || station.timeline[0];
     const dict = t();
-    const localizedDayLabel = dayIdx === 0 ? dict.kpiToday : dict.chipDay(dayIdx);
+    const dayNum = typeof base.day === "number" ? base.day : dayIdx;
+    const outlook = dayNum > 7;
+    const localizedDayLabel = dayIdx === 0 ? dict.kpiToday : dict.chipDay(dayNum);
     if (dayIdx === 0 || state.scenario === "live") {
       return {
         ...base,
@@ -208,15 +225,18 @@
 
     const lag = station.lag_days || 1;
     const respFactor = station.response_factor || 2.8;
-    const effectiveDays = Math.max(0.4, dayIdx - lag * 0.45);
+    // A szcenárió csapadéka az 1–7. napra vonatkozik; a 14. napra az árhullám már levonulóban van
+    const effectiveDays = Math.max(0.4, Math.min(dayNum, 7) - lag * 0.45);
 
     let levelOffset = 0;
     if (state.scenario === "drought") {
       const span = Math.max(80, station.thresholds.deg1 - station.thresholds.low);
-      levelOffset = -Math.round(effectiveDays * (station.basin === "tavak" ? 1.5 : span * 0.045));
+      const droughtDays = Math.max(0.4, dayNum - lag * 0.45);
+      levelOffset = -Math.round(droughtDays * (station.basin === "tavak" ? 1.5 : span * 0.045));
     } else {
       const waveMultiplier = Math.pow(effectiveDays, 1.18) * respFactor * 0.92;
-      levelOffset = Math.round(extraRainPerDay * waveMultiplier);
+      const recession = outlook ? (station.basin === "tavak" ? 0.85 : 0.45) : 1;
+      levelOffset = Math.round(extraRainPerDay * waveMultiplier * recession);
     }
 
     const adjLevel = base.level_cm + levelOffset;
@@ -227,12 +247,12 @@
     const dailyChange = adjLevel - prevAdj;
     const deltaToday = adjLevel - station.timeline[0].level_cm;
 
-    const addPrecip = state.scenario === "drought" ? -base.precip_mm : extraRainPerDay;
+    const addPrecip =
+      state.scenario === "drought" ? -base.precip_mm : outlook ? 0 : extraRainPerDay;
     const adjPrecip = Math.max(0, Number((base.precip_mm + addPrecip).toFixed(1)));
-    const adjCumPrecip = Math.max(
-      0,
-      Number((base.cum_precip_mm + addPrecip * dayIdx).toFixed(1))
-    );
+    const cumExtra =
+      state.scenario === "drought" ? -base.cum_precip_mm : extraRainPerDay * Math.min(dayNum, 7);
+    const adjCumPrecip = Math.max(0, Number((base.cum_precip_mm + cumExtra).toFixed(1)));
 
     const span = Math.max(120, station.thresholds.deg1 - station.thresholds.low);
     const adjDischarge = Math.max(
@@ -794,10 +814,13 @@
     }
   }
 
-  // Generate SVG 7-Day Hydrograph Sparkline for Hover Card & Sidebar Inspector
+  // Generate SVG Hydrograph Sparkline (0–7 nap + 14. napi kitekintés) for Hover Card & Sidebar Inspector
   function buildSparklineSVG(station, activeDayIdx, width = 310, height = 84) {
     const dict = t();
-    const days = [0, 1, 2, 3, 4, 5, 6, 7].map((d) => getStationDayData(station, d));
+    const days = station.timeline.map((_, i) => getStationDayData(station, i));
+    const lastIdx = days.length - 1;
+    const dayNums = days.map((d, i) => (typeof d.day === "number" ? d.day : i));
+    const firstOutlookIdx = dayNums.findIndex((n) => n > 7);
     const levels = days.map((d) => d.level_cm);
     const uncs = days.map((d) => d.uncertainty_cm);
 
@@ -818,18 +841,40 @@
     const plotW = width - padL - padR;
     const plotH = height - padT - padB;
 
-    const xFor = (d) => padL + (d / 7) * plotW;
+    // 0–7. nap a szélesség 80%-án, a 14. napi kitekintés a jobb szélen (törött tengely)
+    const mainSpan = 0.8;
+    const xFor = (i) => {
+      const n = dayNums[i];
+      if (firstOutlookIdx < 0) return padL + (n / Math.max(1, dayNums[lastIdx])) * plotW;
+      if (n <= 7) return padL + (n / 7) * mainSpan * plotW;
+      return padL + plotW;
+    };
     const yFor = (val) => padT + plotH - ((val - minVal) / range) * plotH;
 
     const upperPts = days.map((d, i) => `${xFor(i).toFixed(1)},${yFor(d.level_cm + d.uncertainty_cm).toFixed(1)}`);
     const lowerPts = [...days]
       .reverse()
       .map((d, revI) => {
-        const i = 7 - revI;
+        const i = lastIdx - revI;
         return `${xFor(i).toFixed(1)},${yFor(d.level_cm - d.uncertainty_cm).toFixed(1)}`;
       });
     const conePolygon = [...upperPts, ...lowerPts].join(" ");
-    const linePts = days.map((d, i) => `${xFor(i).toFixed(1)},${yFor(d.level_cm).toFixed(1)}`).join(" ");
+    const mainDays = firstOutlookIdx < 0 ? days : days.slice(0, firstOutlookIdx);
+    const linePts = mainDays.map((d, i) => `${xFor(i).toFixed(1)},${yFor(d.level_cm).toFixed(1)}`).join(" ");
+    let outlookSvg = "";
+    if (firstOutlookIdx > 0) {
+      const p7 = firstOutlookIdx - 1;
+      const x7 = xFor(p7).toFixed(1);
+      const y7 = yFor(days[p7].level_cm).toFixed(1);
+      const xo = xFor(firstOutlookIdx).toFixed(1);
+      const yo = yFor(days[firstOutlookIdx].level_cm).toFixed(1);
+      const gapX = ((Number(x7) + Number(xo)) / 2).toFixed(1);
+      outlookSvg = `
+        <line x1="${gapX}" y1="${padT}" x2="${gapX}" y2="${padT + plotH}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="1 3" opacity="0.6"/>
+        <line x1="${x7}" y1="${y7}" x2="${xo}" y2="${yo}" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>
+        <circle cx="${xo}" cy="${yo}" r="3" fill="none" stroke="#94a3b8" stroke-width="1.6"/>
+      `;
+    }
 
     let threshLines = "";
     const checkThresholds = [
@@ -855,10 +900,13 @@
     const dayTicks = days
       .map((d, i) => {
         const tx = xFor(i).toFixed(1);
-        const lbl = i === 0 ? (dict.tickToday || "Today") : dict.tickDayShort ? dict.tickDayShort(i) : `+${i}d`;
+        const n = dayNums[i];
+        const lbl = i === 0 ? (dict.tickToday || "Today") : dict.tickDayShort ? dict.tickDayShort(n) : `+${n}d`;
         const weight = i === activeDayIdx ? "700" : "400";
         const fill = i === activeDayIdx ? activeColor : "#94a3b8";
-        return `<text x="${tx}" y="${height - 3}" fill="${fill}" font-size="9" font-weight="${weight}" text-anchor="middle">${lbl}</text>`;
+        const anchor = i === lastIdx && n > 7 ? "end" : "middle";
+        const style = n > 7 ? ' font-style="italic"' : "";
+        return `<text x="${tx}" y="${height - 3}" fill="${fill}" font-size="9" font-weight="${weight}"${style} text-anchor="${anchor}">${lbl}</text>`;
       })
       .join("");
 
@@ -868,6 +916,7 @@
         ${threshLines}
         <polygon points="${conePolygon}" fill="${activeColor}" opacity="0.18"/>
         <polyline points="${linePts}" fill="none" stroke="${activeColor}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+        ${outlookSvg}
         <line x1="${ax}" y1="${padT}" x2="${ax}" y2="${padT + plotH}" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="2 2" opacity="0.75"/>
         <circle cx="${ax}" cy="${ay}" r="4.5" fill="${activeColor}" stroke="#ffffff" stroke-width="2"/>
         <text x="2" y="${padT + 8}" fill="#94a3b8" font-size="8.5">${Math.round(maxVal)}</text>
@@ -910,6 +959,19 @@
     const fkmText = station.fkm > 0 ? ` • ${station.fkm} ${dict.fkmUnit || "fkm"}` : "";
     const countryCode = station.country || "HU";
     const day7Short = dict.tickDayShort ? dict.tickDayShort(7) : "+7d";
+    const outlookIdx = station.timeline.findIndex((d) => d.day > 7);
+    const outlookData = outlookIdx > 0 ? getStationDayData(station, outlookIdx) : null;
+    const outlookShort = outlookData
+      ? dict.tickDayShort
+        ? dict.tickDayShort(outlookData.day)
+        : `+${outlookData.day}d`
+      : "";
+    const isOutlookView = isOutlookIdx(state.activeDay);
+    const alertPillText = isOutlookView
+      ? dict.outlookAlertPrefix
+        ? dict.outlookAlertPrefix(dayData.alert_label)
+        : `Trend: ${dayData.alert_label}`
+      : dayData.alert_label;
 
     return `
       <div class="hover-header">
@@ -920,7 +982,7 @@
           <h3 class="hover-station-title">${station.name}</h3>
           <div class="hover-reach-sub">${station.reach_name}</div>
         </div>
-        <span class="alert-pill alert-${dayData.alert_level}">${dayData.alert_label}</span>
+        <span class="alert-pill alert-${dayData.alert_level}${isOutlookView ? " alert-outlook" : ""}">${alertPillText}</span>
       </div>
 
       <div class="hover-metrics-grid">
@@ -965,8 +1027,15 @@
         ${buildSparklineSVG(station, state.activeDay, isPinnedView ? 345 : 310, 82)}
         <div class="threshold-labels" style="margin-top: 2px; margin-bottom: 0;">
           <span>${dict.sourceLabel || "Source"}: ${dayData.source}</span>
-          <span>${dict.todayShort || "Today"}: ${todayData.level_cm} cm → ${day7Short}: ${getStationDayData(station, 7).level_cm} cm</span>
+          <span>${dict.todayShort || "Today"}: ${todayData.level_cm} cm → ${day7Short}: ${getStationDayData(station, 7).level_cm} cm${
+            outlookData ? ` → ${outlookShort}: ~${outlookData.level_cm} cm` : ""
+          }</span>
         </div>
+        ${
+          isOutlookView && dict.outlookNote
+            ? `<div class="outlook-note">${dict.outlookNote}</div>`
+            : ""
+        }
       </div>
     `;
   }
@@ -1151,12 +1220,16 @@
     const avgPrecip = (precipSum / stations.length).toFixed(1);
     const avgTemp = (tempSum / stations.length).toFixed(1);
 
+    const activeDayNum = dayNumberForIdx(state.activeDay);
+    const activeIsOutlook = activeDayNum > 7;
     kpiActiveDay.textContent =
       state.activeDay === 0
         ? dict.kpiToday || "Today (Live)"
+        : activeIsOutlook && dict.kpiOutlookDay
+        ? dict.kpiOutlookDay(activeDayNum)
         : dict.kpiForecastDay
-        ? dict.kpiForecastDay(state.activeDay)
-        : `+${state.activeDay} day`;
+        ? dict.kpiForecastDay(activeDayNum)
+        : `+${activeDayNum} day`;
     kpiActiveDate.textContent = fmtDate;
 
     kpiRisingCount.textContent = `${risingCount} / ${stations.length}`;
@@ -1188,9 +1261,11 @@
         ? dict.dayTitleToday
           ? dict.dayTitleToday(fmtDate)
           : `Today (${fmtDate})`
+        : activeIsOutlook && dict.dayTitleOutlook
+        ? dict.dayTitleOutlook(activeDayNum, fmtDate)
         : dict.dayTitleForecast
-        ? dict.dayTitleForecast(state.activeDay, fmtDate)
-        : `+${state.activeDay} (${fmtDate})`;
+        ? dict.dayTitleForecast(activeDayNum, fmtDate)
+        : `+${activeDayNum} (${fmtDate})`;
     dayBadgeEl.textContent = dayTitle;
     weatherPillEl.textContent = dict.weatherPill
       ? dict.weatherPill(avgPrecip, avgTemp)
@@ -1205,17 +1280,20 @@
     });
   }
 
-  // Build Timeline Slider Date Ticks (Days 0..7)
+  // Build Timeline Slider Date Ticks (Days 0..7 + 14. napi kitekintés)
   function renderSliderTicks() {
     if (!state.payload || !state.payload.stations.length) return;
     const dict = t();
     const refTimeline = state.payload.stations[0].timeline;
 
+    ticksContainer.style.gridTemplateColumns = `repeat(${refTimeline.length}, 1fr)`;
     ticksContainer.innerHTML = refTimeline
       .map((item, idx) => {
-        const lbl = idx === 0 ? (dict.chipToday || "Today (0)") : dict.chipDay ? dict.chipDay(idx) : `+${idx}`;
+        const n = typeof item.day === "number" ? item.day : idx;
+        const lbl = idx === 0 ? (dict.chipToday || "Today (0)") : dict.chipDay ? dict.chipDay(n) : `+${n}`;
+        const outlookCls = n > 7 ? " outlook" : "";
         return `
-          <div class="slider-tick ${idx === state.activeDay ? "active" : ""}" data-day="${idx}">
+          <div class="slider-tick${outlookCls} ${idx === state.activeDay ? "active" : ""}" data-day="${idx}">
             <span>${lbl}</span>
             <span class="tick-date">${formatHuDate(item.date)}</span>
           </div>
@@ -1308,7 +1386,7 @@
 
     document.querySelectorAll(".step-chip").forEach((chip) => {
       const dayVal = Number(chip.dataset.day);
-      chip.textContent = dayVal === 0 ? dict.chipToday : dict.chipDay(dayVal);
+      chip.textContent = dayVal === 0 ? dict.chipToday : dict.chipDay(dayNumberForIdx(dayVal));
     });
 
     const emptyHintEl = document.getElementById("inspector-empty-hint");
@@ -1331,9 +1409,14 @@
     }
   }
 
-  // Set Active Forecast Day (0..7) and Refresh Map & Panels in Real Time
+  // Set Active Forecast Timeline Index (0..7 + 14. napi kitekintés) and Refresh Map & Panels in Real Time
   function setActiveDay(dayIdx) {
-    state.activeDay = Math.max(0, Math.min(7, dayIdx));
+    const maxIdx = timelineLength() - 1;
+    if (Number(sliderEl.max) !== maxIdx) {
+      sliderEl.max = String(maxIdx);
+    }
+    state.activeDay = Math.max(0, Math.min(maxIdx, dayIdx));
+    document.body.classList.toggle("is-outlook-day", isOutlookIdx(state.activeDay));
     sliderEl.value = String(state.activeDay);
     syncSliderCSSVariables();
 
@@ -1417,7 +1500,7 @@
       } else {
         playBtn.textContent = t().btnPause;
         state.playTimer = setInterval(() => {
-          const nextDay = (state.activeDay + 1) % 8;
+          const nextDay = (state.activeDay + 1) % timelineLength();
           setActiveDay(nextDay);
         }, 1350);
       }

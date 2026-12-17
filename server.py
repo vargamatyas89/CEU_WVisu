@@ -548,8 +548,18 @@ def fetch_hydroinfo_official_forecasts():
     return forecasts_by_key
 
 
+# Előrejelzési horizont: 0–7. nap napi bontásban + egyetlen 14. napi tendencia-pont (kitekintés).
+# A modell belül 0..14 napig fut, a timeline-ba csak FORECAST_OUTPUT_DAYS kerül.
+FORECAST_FETCH_DAYS = 15
+OUTLOOK_DAY = 14
+FORECAST_OUTPUT_DAYS = (0, 1, 2, 3, 4, 5, 6, 7, OUTLOOK_DAY)
+
+
 def fetch_all_catchments_weather():
-    """Fetches 8-day weather and GloFAS river discharge forecast for all catchments using batched Open-Meteo requests."""
+    """Fetches 15-day (0..14) weather and GloFAS river discharge forecast for all catchments using batched Open-Meteo requests.
+
+    A 0–7. nap a fő előrejelzés, a 8–14. nap csak a 14. napi tendencia-kitekintéshez kell.
+    """
     cids = list(CATCHMENTS.keys())
     lats = ",".join(str(CATCHMENTS[c]["lat"]) for c in cids)
     lons = ",".join(str(CATCHMENTS[c]["lon"]) for c in cids)
@@ -561,7 +571,7 @@ def fetch_all_catchments_weather():
         w_url = (
             f"https://api.open-meteo.com/v1/forecast?latitude={lats}&longitude={lons}"
             f"&daily=precipitation_sum,temperature_2m_max,temperature_2m_min,et0_fao_evapotranspiration,wind_speed_10m_max"
-            f"&timezone=Europe%2FBudapest&forecast_days=8"
+            f"&timezone=Europe%2FBudapest&forecast_days={FORECAST_FETCH_DAYS}"
         )
         req = urllib.request.Request(w_url, headers={"User-Agent": "RiverRadar-HydroMap/1.0"})
         with urllib.request.urlopen(req, timeout=8) as resp:
@@ -578,7 +588,7 @@ def fetch_all_catchments_weather():
                     et0s = daily.get("et0_fao_evapotranspiration", [])
                     winds = daily.get("wind_speed_10m_max", [])
                     w_days = []
-                    for i in range(min(8, len(times))):
+                    for i in range(min(FORECAST_FETCH_DAYS, len(times))):
                         w_days.append({
                             "date": times[i],
                             "precip_mm": round(float(precips[i] or 0.0), 1),
@@ -594,7 +604,7 @@ def fetch_all_catchments_weather():
     try:
         f_url = (
             f"https://flood-api.open-meteo.com/v1/flood?latitude={lats}&longitude={lons}"
-            f"&daily=river_discharge&forecast_days=8"
+            f"&daily=river_discharge&forecast_days={FORECAST_FETCH_DAYS}"
         )
         req = urllib.request.Request(f_url, headers={"User-Agent": "RiverRadar-HydroMap/1.0"})
         with urllib.request.urlopen(req, timeout=8) as resp:
@@ -604,7 +614,7 @@ def fetch_all_catchments_weather():
             for idx, cid in enumerate(cids):
                 if idx < len(fdata_list):
                     q_list = fdata_list[idx].get("daily", {}).get("river_discharge", [])
-                    discharge_by_cid[cid] = [round(float(q or 0.0), 1) for q in q_list[:8]]
+                    discharge_by_cid[cid] = [round(float(q or 0.0), 1) for q in q_list[:FORECAST_FETCH_DAYS]]
     except Exception as exc:
         print(f"[WARN] Batched Open-Meteo flood fallback activated: {exc}")
 
@@ -613,11 +623,11 @@ def fetch_all_catchments_weather():
     for idx, cid in enumerate(cids):
         cinfo = CATCHMENTS[cid]
         w_days = weather_by_cid.get(cid, [])
-        if len(w_days) < 8:
+        if len(w_days) < FORECAST_FETCH_DAYS:
             w_days = []
-            for d in range(8):
+            for d in range(FORECAST_FETCH_DAYS):
                 dt = (base_date + datetime.timedelta(days=d)).isoformat()
-                p = [2.4, 6.8, 11.5, 4.2, 1.0, 0.4, 3.6, 5.1][d]
+                p = [2.4, 6.8, 11.5, 4.2, 1.0, 0.4, 3.6, 5.1, 2.0, 1.2, 3.0, 4.4, 1.6, 0.8, 2.2][d]
                 w_days.append({
                     "date": dt,
                     "precip_mm": round(p + (idx % 3) * 0.6, 1),
@@ -870,8 +880,9 @@ def _fetch_and_build_payload(now: float):
         cum_precip = 0.0
         prev_level = curr_level
 
-        for d in range(8):
+        for d in range(FORECAST_FETCH_DAYS):
             w_day = w_days[min(d, len(w_days) - 1)]
+            is_outlook = d > 7
             p_mm = w_day["precip_mm"]
             if d > 0:
                 cum_precip = round(cum_precip + p_mm, 1)
@@ -917,6 +928,10 @@ def _fetch_and_build_payload(now: float):
                 lvl = int(round(prev_level + step_delta))
                 unc = int(round((3 if st["basin"] == "tavak" else 5) + d * (1.8 if st["basin"] == "tavak" else 3.8)))
                 src = "Open-Meteo + GloFAS v4 (5km) small-catchment runoff model" if water_category == "minor" else "Open-Meteo + GloFAS hydrological runoff model"
+                if is_outlook:
+                    # 8–14. nap: a csapadék-előrejelzés megbízhatósága erősen csökken → szélesebb sáv
+                    unc = int(round(unc * 1.25))
+                    src = "Open-Meteo + GloFAS 14-day outlook (indicative trend)"
                 daily_chg = lvl - prev_level
 
             level_span = max(80, st["thresholds"]["deg1"] - st["thresholds"]["low"])
@@ -925,10 +940,16 @@ def _fetch_and_build_payload(now: float):
 
             alert_code, alert_label = classify_alert(lvl, st["thresholds"])
 
+            if d not in FORECAST_OUTPUT_DAYS:
+                # Köztes (8–13.) nap: csak a 14. napi pont felé halmozódó modellállapothoz kell
+                prev_level = lvl
+                continue
+
             timeline.append({
                 "day": d,
                 "date": w_day["date"],
-                "label": "Today (Live)" if d == 0 else f"+{d} day",
+                "is_outlook": is_outlook,
+                "label": "Today (Live)" if d == 0 else (f"+{d} day outlook" if is_outlook else f"+{d} day"),
                 "level_cm": lvl,
                 "uncertainty_cm": unc,
                 "delta_from_today_cm": lvl - curr_level,

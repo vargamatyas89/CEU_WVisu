@@ -259,8 +259,8 @@
           </div>
         </div>
 
-        <!-- Bottom Floating Timeline Slider Dock (0 - 7 days) -->
-        <div class="timeline-dock" role="region" aria-label="1-7 napos vízállás előrejelzési időcsúszka">
+        <!-- Bottom Floating Timeline Slider Dock (0 - 7 days + day-14 outlook) -->
+        <div class="timeline-dock" role="region" aria-label="1-7 napos vízállás előrejelzési és 14 napos kitekintési időcsúszka">
           <div class="timeline-header">
             <div class="timeline-title-block">
               <button type="button" id="btn-play-timeline" class="btn-play" aria-label="Idősor animáció lejátszása">
@@ -285,6 +285,7 @@
               <button type="button" class="step-chip" data-day="5">+5 d</button>
               <button type="button" class="step-chip" data-day="6">+6 d</button>
               <button type="button" class="step-chip" data-day="7">+7 d</button>
+              <button type="button" class="step-chip step-chip-outlook" data-day="8">+14 d</button>
             </div>
           </div>
 
@@ -293,7 +294,7 @@
               type="range"
               id="forecast-day-slider"
               min="0"
-              max="7"
+              max="8"
               step="1"
               value="0"
               aria-valuetext="Today (Live)"

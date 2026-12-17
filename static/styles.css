@@ -828,6 +828,30 @@ input[type="range"]:focus-visible {
   font-weight: 700;
 }
 
+/* 14. napi tendencia-kitekintés: tájékoztató pont, eltérő (szaggatott / dőlt) megjelenés */
+.slider-tick.outlook {
+  font-style: italic;
+  opacity: 0.85;
+  border-left: 1px dashed var(--border-color);
+}
+.slider-tick.outlook.active { opacity: 1; }
+
+.step-chip.step-chip-outlook {
+  border-style: dashed;
+  font-style: italic;
+}
+.step-chip.step-chip-outlook.active,
+.step-chip.step-chip-outlook:hover {
+  border-style: solid;
+}
+
+.outlook-note {
+  margin-top: 4px;
+  font-size: 0.68rem;
+  font-style: italic;
+  color: var(--text-secondary);
+}
+
 .tick-date {
   font-size: 0.66rem;
   opacity: 0.85;
@@ -2289,4 +2313,10 @@ dialog.about-dialog {
 
 .about-dialog-footer {
   justify-content: flex-end;
+}
+
+/* 14. napi kitekintés: a riasztási pill szaggatott keretet kap (a szintenkénti border-szabályok után) */
+.alert-pill.alert-outlook {
+  border-style: dashed;
+  font-style: italic;
 }
