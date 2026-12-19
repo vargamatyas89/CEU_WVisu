@@ -555,6 +555,22 @@ OUTLOOK_DAY = 14
 FORECAST_OUTPUT_DAYS = (0, 1, 2, 3, 4, 5, 6, 7, OUTLOOK_DAY)
 
 
+# GloFAS-csatolás: vízhozam-padló (m³/s) a log-arányhoz és a napi lépés felső korlátja a szintköz arányában
+GLOFAS_Q_FLOOR = 5.0
+GLOFAS_DAILY_STEP_CAP = 0.15
+
+
+def clamp_model_level(level, thresholds):
+    """A modellezett vízállást az állomás észlelt tartományán belül tartja (LKV alatt kis tűrés, LNV a plafon).
+
+    Csak a saját heurisztikus modellre vonatkozik; a hivatalos OVF-előrejelzést nem vágjuk.
+    """
+    lkv = thresholds["lkv"]
+    lnv = thresholds["lnv"]
+    lo = lkv - max(10, int(round((lnv - lkv) * 0.05)))
+    return int(round(max(lo, min(lnv, level))))
+
+
 def fetch_all_catchments_weather():
     """Fetches 15-day (0..14) weather and GloFAS river discharge forecast for all catchments using batched Open-Meteo requests.
 
@@ -904,7 +920,7 @@ def _fetch_and_build_payload(now: float):
                 eff_day = max(0, d - lag_days)
                 net_rain = max(0.0, w_days[min(eff_day, len(w_days) - 1)]["precip_mm"] - w_day["et0_mm"] * 0.7)
                 rain_push = net_rain * resp_factor * 0.85
-                lvl = int(round(d6_lvl + momentum + rain_push))
+                lvl = clamp_model_level(d6_lvl + momentum + rain_push, st["thresholds"])
                 unc = int(round(ovf_fc["days"][5]["uncertainty_cm"] * 1.15 + 4))
                 src = "OVF extrapolation + Open-Meteo GloFAS (day 7)"
                 daily_chg = lvl - prev_level
@@ -916,16 +932,27 @@ def _fetch_and_build_payload(now: float):
                 net_precip = eff_w["precip_mm"] - eff_w["et0_mm"] * 0.65
                 rain_step = net_precip * resp_factor
 
+                # GloFAS: logaritmikus vízhozam-arány. A korábbi lineáris arány (Δq / q0) kis kezdeti
+                # vízhozamnál (pl. 1,6 → 20 m³/s) napi több méteres, irreális emelkedést adott.
+                # A GLOFAS_Q_FLOOR a rácspont-zajt tompítja, a napi lépés a szintköz töredékére korlátozott.
+                level_span_q = max(80, st["thresholds"]["deg1"] - st["thresholds"]["low"])
                 glofas_step = 0.0
-                if len(q_days) > d and q_days[0] > 0.5:
-                    q_ratio = (q_days[d] - q_days[d - 1]) / max(1.0, q_days[0])
-                    glofas_step = q_ratio * (35.0 if water_category == "minor" else 65.0)
+                if len(q_days) > d and q_days[d - 1] >= 0:
+                    q_log = math.log((q_days[d] + GLOFAS_Q_FLOOR) / (q_days[d - 1] + GLOFAS_Q_FLOOR))
+                    glofas_step = q_log * level_span_q * (0.20 if water_category == "minor" else 0.25)
+                    step_cap = level_span_q * GLOFAS_DAILY_STEP_CAP
+                    glofas_step = max(-step_cap, min(step_cap, glofas_step))
 
                 mean_target = (st["thresholds"]["low"] + st["thresholds"]["deg1"]) * 0.36
-                reversion = (mean_target - prev_level) * (0.02 if st["basin"] == "tavak" else 0.07)
+                if is_outlook:
+                    # 8–14. nap: gyengébb visszahúzás, hogy a kitekintés ne sodródjon a klimatológiai szint felé
+                    rev_rate = 0.01 if st["basin"] == "tavak" else 0.03
+                else:
+                    rev_rate = 0.02 if st["basin"] == "tavak" else 0.07
+                reversion = (mean_target - prev_level) * rev_rate
 
                 step_delta = momentum_step + rain_step + glofas_step + reversion
-                lvl = int(round(prev_level + step_delta))
+                lvl = clamp_model_level(prev_level + step_delta, st["thresholds"])
                 unc = int(round((3 if st["basin"] == "tavak" else 5) + d * (1.8 if st["basin"] == "tavak" else 3.8)))
                 src = "Open-Meteo + GloFAS v4 (5km) small-catchment runoff model" if water_category == "minor" else "Open-Meteo + GloFAS hydrological runoff model"
                 if is_outlook:
